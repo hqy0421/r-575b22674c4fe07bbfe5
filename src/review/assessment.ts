@@ -1,6 +1,7 @@
 import { address, digest, drawing, key, previous, resolve } from "../drawings/catalog.ts";
 import type { Component, Drawing, Target } from "../drawings/catalog.ts";
-import { overlaps } from "../geometry/plan.ts";
+import { contains, intersect, overlaps } from "../geometry/plan.ts";
+import type { Point } from "../geometry/plan.ts";
 
 export interface Review {
   serial: number;
@@ -10,13 +11,16 @@ export interface Review {
   note: string;
 }
 export interface ClashResolution { serial: number; clash: string; note: string }
+export interface ClashConfirmation { serial: number; discipline: string; note: string }
+export interface ClashExemption { clash: string; scope: Point[]; confirmations: ClashConfirmation[] }
 export interface ReviewState {
   catalog: Drawing[];
   active: Record<string, string>;
   reviews: Review[];
   resolutions: ClashResolution[];
+  exemptions: ClashExemption[];
 }
-export interface Clash { id: string; ends: [Target, Target] }
+export interface Clash { id: string; ends: [Target, Target]; intersection: Point[] }
 
 export function basis(state: ReviewState, sheet: Drawing, part: Component): Review | undefined {
   const own = state.reviews.findLast(review => key(review.target) === key(address(sheet, part)) &&
@@ -55,7 +59,7 @@ export function clashes(selected: Drawing[]): Clash[] {
         for (const b of second.parts.filter(part => part.occupancy)) {
           if (!overlaps(a.siteOutline, b.siteOutline)) continue;
           const ends: Clash["ends"] = [address(first, a), address(second, b)];
-          results.push({ id: digest(ends.map(key).sort()), ends });
+          results.push({ id: digest(ends.map(key).sort()), ends, intersection: intersect(a.siteOutline, b.siteOutline) });
         }
       }
     }
@@ -103,10 +107,16 @@ export function closure(state: ReviewState) {
   }
 
   for (const sheet of selected) for (const part of sheet.parts) visit(address(sheet, part), []);
+  const disciplines = new Map(selected.map(sheet => [`${sheet.sheet}/${sheet.edition}`, sheet.discipline]));
   const collisionRows = clashes(selected).map(clash => {
     const resolution = state.resolutions.findLast(entry => entry.clash === clash.id);
-    if (!resolution) issue("clash", clash.id, clash.ends.map(key));
-    return { ...clash, resolution };
+    const exemption = state.exemptions.findLast(entry => entry.clash === clash.id);
+    const required = clash.ends.map(end => disciplines.get(`${end.sheet}/${end.edition}`));
+    const confirmed = new Set(exemption?.confirmations.map(entry => entry.discipline));
+    const covered = !!exemption && clash.intersection.every(point => contains(exemption.scope, point));
+    const exempt = covered && required.every(discipline => confirmed.has(discipline));
+    if (!resolution && !exempt) issue("clash", clash.id, clash.ends.map(key));
+    return { ...clash, resolution, exemption, exempt };
   });
   return { selected, rows: [...rows.values()], clashes: collisionRows, blockers };
 }

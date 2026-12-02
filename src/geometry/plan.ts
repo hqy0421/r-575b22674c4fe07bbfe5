@@ -82,6 +82,37 @@ export function overlaps(a: readonly Point[], b: readonly Point[]): boolean {
   return true;
 }
 
+function crossing(p1: Point, p2: Point, a: Point, b: Point): Point {
+  const denominator = (p1[0] - p2[0]) * (a[1] - b[1]) - (p1[1] - p2[1]) * (a[0] - b[0]);
+  const t = ((p1[0] - a[0]) * (a[1] - b[1]) - (p1[1] - a[1]) * (a[0] - b[0])) / denominator;
+  return [p1[0] + t * (p2[0] - p1[0]), p1[1] + t * (p2[1] - p1[1])];
+}
+
+export function intersect(subject: readonly Point[], clip: readonly Point[]): Point[] {
+  const center: Point = [
+    clip.reduce((sum, point) => sum + point[0], 0) / clip.length,
+    clip.reduce((sum, point) => sum + point[1], 0) / clip.length
+  ];
+  let output: Point[] = [...subject];
+  for (const [a, b] of edges(clip)) {
+    if (!output.length) break;
+    const winding = Math.sign(cross(a, b, center)) || 1;
+    const inside = (point: Point) => winding * cross(a, b, point) >= -EPSILON;
+    const input = output;
+    output = [];
+    for (const [index, current] of input.entries()) {
+      const previous = input[(index + input.length - 1) % input.length];
+      if (inside(current)) {
+        if (!inside(previous)) output.push(crossing(previous, current, a, b));
+        output.push(current);
+      } else if (inside(previous)) {
+        output.push(crossing(previous, current, a, b));
+      }
+    }
+  }
+  return output;
+}
+
 export function canonicalRing(ring: readonly Point[]): string {
   const vertices = ring.map(([x, y]) => `${Math.round(x * 1000)},${Math.round(y * 1000)}`);
   const orders = [vertices, [...vertices].reverse()];

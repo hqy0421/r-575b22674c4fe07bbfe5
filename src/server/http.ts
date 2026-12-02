@@ -34,7 +34,7 @@ async function readBody(req: IncomingMessage) {
   return body as Record<string, unknown>;
 }
 
-const commands = new Set(["/api/import", "/api/select", "/api/review", "/api/resolve", "/api/issue"]);
+const commands = new Set(["/api/import", "/api/select", "/api/review", "/api/resolve", "/api/exempt", "/api/issue"]);
 
 export function createApp(file: string) {
   const store = new Store(file, seed);

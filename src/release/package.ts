@@ -36,9 +36,21 @@ export function manifest(packages: IssuedPackage[]) {
 }
 
 export function evidenceIndex(record: IssuedPackage) {
-  return record.components.map(component => ({
-    at: key(component.target),
-    basis: component.review ? key(component.review.target) : null,
-    references: component.references.map(key)
-  }));
+  return {
+    components: record.components.map(component => ({
+      at: key(component.target),
+      basis: component.review ? key(component.review.target) : null,
+      references: component.references.map(key)
+    })),
+    clashes: record.clashes.map(clash => ({
+      id: clash.id,
+      ends: clash.ends.map(key),
+      intersection: clash.intersection ?? null,
+      resolution: clash.resolution?.note ?? null,
+      exemption: clash.exemption ? {
+        scope: clash.exemption.scope,
+        confirmations: clash.exemption.confirmations.map(({ serial, discipline, note }) => ({ serial, discipline, note }))
+      } : null
+    }))
+  };
 }

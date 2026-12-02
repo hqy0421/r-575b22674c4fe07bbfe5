@@ -1,8 +1,9 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
-import { address, compile, drawing, id, resolve, target } from "../drawings/catalog.ts";
+import { address, compile, drawing, id, outline, resolve, target } from "../drawings/catalog.ts";
 import type { EditionInput, Target } from "../drawings/catalog.ts";
+import { canonicalRing, contains } from "../geometry/plan.ts";
 import { activeDrawings, clashes } from "../review/assessment.ts";
 import type { ReviewState } from "../review/assessment.ts";
 import { issue } from "../release/package.ts";
@@ -38,21 +39,23 @@ function seedWorkspace(seed: Seed): Workspace {
       note: "Approved in the opening coordination round."
     };
   });
-  const workspace = { catalog, active: seed.active, reviews, resolutions: [], packages: [], generation: reviews.length };
+  const workspace = { catalog, active: seed.active, reviews, resolutions: [], exemptions: [], packages: [], generation: reviews.length };
   activeDrawings(workspace);
   return workspace;
 }
 
 function readWorkspace(file: string): Workspace | undefined {
   try {
-    return JSON.parse(readFileSync(file, "utf8")) as Workspace;
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as Workspace;
+    if (!Array.isArray(parsed.exemptions)) parsed.exemptions = [];
+    return parsed;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
 }
 
 type Body = Record<string, unknown>;
-export type Command = "import" | "select" | "review" | "resolve" | "issue";
+export type Command = "import" | "select" | "review" | "resolve" | "exempt" | "issue";
 
 function note(value: unknown): string {
   if (typeof value !== "string" || !value.trim() || value.length > 1000) {
@@ -119,6 +122,35 @@ export class Store {
         const clash = clashes(activeDrawings(state)).find(item => item.id === body.clash);
         if (!clash) throw new Error("Clash is outside the selected drawing set");
         state.resolutions.push({ serial, clash: clash.id, note: note(body.note) });
+        break;
+      }
+      case "exempt": {
+        const clash = clashes(activeDrawings(state)).find(item => item.id === body.clash);
+        if (!clash) throw new Error("Clash is outside the selected drawing set");
+        const scope = outline(body.scope);
+        if (!clash.intersection.every(point => contains(scope, point))) {
+          throw new Error("Exemption scope must contain the actual intersection");
+        }
+        const ends = clash.ends.map(end => {
+          const found = resolve(state.catalog, end);
+          if (!found) throw new Error("Clash end is unavailable");
+          return found.sheet.discipline;
+        });
+        const discipline = id(body.discipline);
+        if (!ends.includes(discipline)) throw new Error("Confirming discipline must belong to an end of the clash");
+        const confirmation = { serial, discipline, note: note(body.note) };
+        const record = state.exemptions.findLast(entry => entry.clash === clash.id);
+        if (!record) {
+          state.exemptions.push({ clash: clash.id, scope, confirmations: [confirmation] });
+          break;
+        }
+        if (canonicalRing(record.scope) !== canonicalRing(scope)) {
+          throw new Error("Exemption scope does not match the scope already recorded for this clash");
+        }
+        if (record.confirmations.some(entry => entry.discipline === discipline)) {
+          throw new Error("Discipline already confirmed this exemption scope");
+        }
+        record.confirmations.push(confirmation);
         break;
       }
       case "issue": {

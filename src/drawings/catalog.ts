@@ -56,6 +56,16 @@ function point(value: unknown): asserts value is Point {
   }
 }
 
+export function outline(value: unknown): Point[] {
+  if (!Array.isArray(value)) throw new Error("Invalid plan outline");
+  const ring = value.map(candidate => {
+    point(candidate);
+    return [candidate[0], candidate[1]] as Point;
+  });
+  assertConvex(ring);
+  return ring;
+}
+
 export function compile(input: EditionInput): Drawing {
   id(input.sheet);
   id(input.edition);

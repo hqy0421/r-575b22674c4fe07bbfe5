@@ -191,6 +191,50 @@ function renderEditions(preferred) {
     ? preferred : workspace.active[el("sheet").value] ?? entries.at(-1)?.edition ?? "";
 }
 
+function disciplineOf(end) {
+  return workspace.catalog.find(item => item.sheet === end.sheet && item.edition === end.edition)?.discipline ?? "?";
+}
+
+function exemptionStatus(clash) {
+  const record = clash.exemption;
+  if (!record) return node("p", "No exemption. Both disciplines may confirm one coverage scope to exempt this clash.");
+  const needed = clash.ends.map(disciplineOf);
+  const confirmed = record.confirmations.map(entry => entry.discipline);
+  const missing = needed.filter(discipline => !confirmed.includes(discipline));
+  return node("p", missing.length
+    ? `Exemption scope confirmed by ${confirmed.join(", ")} · awaiting ${missing.join(", ")}`
+    : "Confirmed exemption scope does not contain the current intersection");
+}
+
+function exemptionForm(clash) {
+  const form = document.createElement("form");
+  const scope = document.createElement("input");
+  scope.required = true;
+  scope.placeholder = "Scope [[x,y],…]";
+  scope.setAttribute("aria-label", "Exemption scope as site-coordinate points");
+  const discipline = document.createElement("select");
+  discipline.setAttribute("aria-label", "Confirming discipline");
+  for (const name of new Set(clash.ends.map(disciplineOf))) discipline.add(new Option(name, name));
+  const note = document.createElement("input");
+  note.required = true;
+  note.maxLength = 1000;
+  note.setAttribute("aria-label", "Exemption confirmation note");
+  form.append(scope, discipline, note, node("button", "Confirm exemption scope"));
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    let points;
+    try {
+      points = JSON.parse(scope.value);
+    } catch {
+      say("Scope must be a JSON array of [x, y] points.", true);
+      return;
+    }
+    void write("exempt", { clash: clash.id, scope: points, discipline: discipline.value, note: note.value },
+      "Exemption confirmation recorded.");
+  });
+  return form;
+}
+
 function renderCandidate() {
   el("candidate").textContent = candidate.selected.map(item => `${item.sheet}/${item.edition}`).join(" · ");
   el("blockers").replaceChildren(...candidate.blockers.map(item =>
@@ -216,6 +260,12 @@ function renderCandidate() {
       });
       row.append(form);
     }
+    if (clash.exempt) {
+      const who = clash.exemption.confirmations.map(entry => entry.discipline).join(" + ");
+      row.append(node("p", `Exempt within confirmed scope · ${who}`));
+    } else {
+      row.append(exemptionStatus(clash), exemptionForm(clash));
+    }
     list.append(row);
   }
   updateButtons();
@@ -231,13 +281,22 @@ function renderArchive() {
     const inspect = node("button", "Evidence");
     inspect.addEventListener("click", async () => {
       try {
-        const rows = await request(`${path}/evidence`);
+        const evidence = await request(`${path}/evidence`);
         const list = document.createElement("ul");
-        for (const row of rows) {
+        for (const row of evidence.components) {
           const refs = row.references.length ? ` · references ${row.references.join(", ")}` : "";
           list.append(node("li", `${row.at} · source ${row.basis ?? "unavailable"}${refs}`));
         }
-        el("evidence").replaceChildren(node("h3", `Evidence · ${record.id.slice(0, 12)}`), list);
+        const clashList = document.createElement("ul");
+        for (const clash of evidence.clashes) {
+          const basis = clash.exemption
+            ? `exempt within ${JSON.stringify(clash.exemption.scope)} · confirmed by ` +
+              clash.exemption.confirmations.map(entry => `${entry.discipline} #${entry.serial}`).join(", ")
+            : clash.resolution ? `resolution · ${clash.resolution}` : "no recorded basis";
+          clashList.append(node("li", `${clash.ends.join(" ↔ ")} · ${basis}`));
+        }
+        el("evidence").replaceChildren(node("h3", `Evidence · ${record.id.slice(0, 12)}`), list,
+          node("h3", "Clash evidence"), clashList);
       } catch (error) {
         say(error.message, true);
       }
